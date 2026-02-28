@@ -17,7 +17,7 @@ use rmcp::{
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::Mutex;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 
 use crate::background::detach::{DetachMode, DetachProbeOutput, DetachProbeRequest};
 use crate::background::job::NewRunningJob;
@@ -85,6 +85,7 @@ enum ApplyFileEditMode {
 }
 
 const JOB_COMPLETED_RETENTION: Duration = Duration::from_secs(60 * 60);
+const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(60);
 
 static JOB_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -432,6 +433,7 @@ pub struct SshMcpServer {
 
     spooler: Arc<LocalLogSpooler>,
     job_registry: Arc<JobRegistry>,
+    maintenance_task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
 
     transfer: TransferEngine,
 }
@@ -496,18 +498,61 @@ impl SshMcpServer {
 
         let timeout = Duration::from_millis(config.timeout_ms);
         let max_chars = config.max_chars;
+        let maintenance_task = Arc::new(Mutex::new(None));
 
-        Ok(Self {
+        let server = Self {
             config,
             connection,
             timeout,
             max_chars,
             detach_mode: Arc::new(AtomicU8::new(DetachMode::Unknown.as_u8())),
             detach_mode_lock: Arc::new(Mutex::new(())),
-            spooler,
-            job_registry,
+            spooler: Arc::clone(&spooler),
+            job_registry: Arc::clone(&job_registry),
+            maintenance_task: Arc::clone(&maintenance_task),
             transfer: TransferEngine::new(local_root),
-        })
+        };
+
+        let maintenance_handle = tokio::spawn(Self::run_maintenance_loop(
+            job_registry,
+            spooler,
+            JOB_COMPLETED_RETENTION,
+        ));
+        {
+            let mut guard = maintenance_task.lock().await;
+            *guard = Some(maintenance_handle);
+        }
+
+        Ok(server)
+    }
+
+    async fn run_maintenance_loop(
+        job_registry: Arc<JobRegistry>,
+        spooler: Arc<LocalLogSpooler>,
+        retention: Duration,
+    ) {
+        let mut interval = tokio::time::interval(MAINTENANCE_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        loop {
+            interval.tick().await;
+
+            let pruned_jobs = job_registry.prune_expired().await;
+            if pruned_jobs > 0 {
+                info!(pruned_jobs, "pruned expired background jobs from registry");
+            }
+
+            match spooler.cleanup_old_logs(retention).await {
+                Ok(removed_logs) => {
+                    if removed_logs > 0 {
+                        info!(removed_logs, "removed expired local spool log files");
+                    }
+                }
+                Err(err) => {
+                    warn!(error = ?err, "failed to cleanup local spool logs");
+                }
+            }
+        }
     }
 
     fn connection_id(&self) -> String {
@@ -616,6 +661,10 @@ impl SshMcpServer {
     /// Close the server and cleanup resources
     pub async fn shutdown(&self) {
         info!("Shutting down SSH MCP Server...");
+        if let Some(handle) = self.maintenance_task.lock().await.take() {
+            handle.abort();
+            let _ = handle.await;
+        }
         self.connection.close().await;
     }
 
