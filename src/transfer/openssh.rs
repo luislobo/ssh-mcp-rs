@@ -6,7 +6,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 use crate::error::{Result, SshMcpError};
-use crate::ssh::{SshConnectionManager, escape_for_shell};
+use crate::ssh::{HostKeyVerificationMode, SshConnectionManager, escape_for_shell};
 
 use super::process;
 use super::skeleton;
@@ -24,6 +24,8 @@ pub struct OpenSshEndpoint {
     pub port: u16,
     pub user: String,
     pub key_path: PathBuf,
+    pub host_key_verification: HostKeyVerificationMode,
+    pub known_hosts_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -95,7 +97,7 @@ fn null_known_hosts_path() -> &'static str {
 }
 
 fn common_ssh_options(endpoint: &OpenSshEndpoint) -> Vec<String> {
-    vec![
+    let mut options = vec![
         "-i".to_string(),
         endpoint.key_path.display().to_string(),
         "-o".to_string(),
@@ -106,13 +108,37 @@ fn common_ssh_options(endpoint: &OpenSshEndpoint) -> Vec<String> {
         "KbdInteractiveAuthentication=no".to_string(),
         "-o".to_string(),
         "PreferredAuthentications=publickey".to_string(),
-        "-o".to_string(),
-        "StrictHostKeyChecking=no".to_string(),
-        "-o".to_string(),
-        format!("UserKnownHostsFile={}", null_known_hosts_path()),
-        "-o".to_string(),
-        "LogLevel=ERROR".to_string(),
-    ]
+    ];
+
+    match endpoint.host_key_verification {
+        HostKeyVerificationMode::Strict => {
+            options.push("-o".to_string());
+            options.push("StrictHostKeyChecking=yes".to_string());
+            if let Some(path) = endpoint.known_hosts_path.as_ref() {
+                options.push("-o".to_string());
+                options.push(format!("UserKnownHostsFile={}", path.display()));
+            }
+        }
+        HostKeyVerificationMode::AcceptNew => {
+            options.push("-o".to_string());
+            options.push("StrictHostKeyChecking=accept-new".to_string());
+            if let Some(path) = endpoint.known_hosts_path.as_ref() {
+                options.push("-o".to_string());
+                options.push(format!("UserKnownHostsFile={}", path.display()));
+            }
+        }
+        HostKeyVerificationMode::Off => {
+            options.push("-o".to_string());
+            options.push("StrictHostKeyChecking=no".to_string());
+            options.push("-o".to_string());
+            options.push(format!("UserKnownHostsFile={}", null_known_hosts_path()));
+        }
+    }
+
+    options.push("-o".to_string());
+    options.push("LogLevel=ERROR".to_string());
+
+    options
 }
 
 async fn run_sftp_batch(
@@ -562,8 +588,31 @@ mod tests {
             port: 22,
             user: "alice".to_string(),
             key_path: PathBuf::from("/k"),
+            host_key_verification: HostKeyVerificationMode::Strict,
+            known_hosts_path: None,
         };
         let spec = scp_remote_spec(&endpoint, "/path/with space/it's.txt");
         assert_eq!(spec, "alice@example.com:'/path/with space/it'\"'\"'s.txt'");
+    }
+
+    #[test]
+    fn test_common_ssh_options_strict_with_custom_known_hosts() {
+        let endpoint = OpenSshEndpoint {
+            host: "example.com".to_string(),
+            port: 22,
+            user: "alice".to_string(),
+            key_path: PathBuf::from("/k"),
+            host_key_verification: HostKeyVerificationMode::Strict,
+            known_hosts_path: Some(PathBuf::from("/tmp/known_hosts")),
+        };
+
+        let options = common_ssh_options(&endpoint);
+        assert!(options.iter().any(|opt| opt == "StrictHostKeyChecking=yes"));
+        assert!(
+            options
+                .iter()
+                .any(|opt| opt == "UserKnownHostsFile=/tmp/known_hosts")
+        );
+        assert!(!options.iter().any(|opt| opt == "StrictHostKeyChecking=no"));
     }
 }
