@@ -2532,6 +2532,8 @@ mod tests {
             disable_sudo: true,
             keepalive_interval: 30,
             keepalive_max: 3,
+            host_key_verification: crate::ssh::HostKeyVerificationMode::Strict,
+            known_hosts_path: None,
         };
 
         let server = SshMcpServer::new(config)

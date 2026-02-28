@@ -609,6 +609,8 @@ async fn test_auth_error_reports_key_then_password_attempt_order() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)

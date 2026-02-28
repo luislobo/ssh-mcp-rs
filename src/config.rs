@@ -310,8 +310,8 @@ fn sanitize_password(password: Option<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::Parser;
     use clap::CommandFactory;
+    use clap::Parser;
 
     #[test]
     fn test_parse_max_chars_none_string() {
