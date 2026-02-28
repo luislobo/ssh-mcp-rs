@@ -22,6 +22,8 @@ fn docker_test_config(host: &str, port: u16) -> Config {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     }
 }
 
@@ -122,6 +124,8 @@ async fn test_subsecond_timeout_500ms() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)
@@ -207,6 +211,8 @@ async fn test_fractional_timeout_1500ms() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)
@@ -281,6 +287,8 @@ async fn test_timeout_actually_fires_with_precision() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)

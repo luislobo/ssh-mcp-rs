@@ -75,6 +75,8 @@ async fn test_stdout_truncation() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)
@@ -182,6 +184,8 @@ async fn test_stderr_truncation() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)
@@ -276,6 +280,8 @@ async fn test_truncation_notice_present() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)
@@ -368,6 +374,8 @@ async fn test_no_truncation_small_output() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)

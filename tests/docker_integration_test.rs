@@ -77,6 +77,8 @@ async fn test_mcp_tools_with_docker() {
         disable_sudo: false,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     // 3. Create SshMcpServer instance
@@ -1448,6 +1450,8 @@ mod unix_transfer_tests {
             disable_sudo: true,
             keepalive_interval: 30,
             keepalive_max: 3,
+            host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+            known_hosts_path: None,
         };
 
         let server = SshMcpServer::new(config)
@@ -1596,6 +1600,8 @@ async fn test_compact_response_has_paths() {
         disable_sudo: false,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)

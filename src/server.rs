@@ -483,6 +483,11 @@ impl SshMcpServer {
             .with_keepalive_interval(config.keepalive_interval)
             .with_keepalive_max(config.keepalive_max);
 
+        // Add host key verification settings
+        ssh_config = ssh_config
+            .with_host_key_verification(config.host_key_verification)
+            .with_known_hosts_path(config.known_hosts_path.clone());
+
         // Add output token limit for OOM protection
         ssh_config = ssh_config.with_max_output_tokens(config.max_output_tokens);
 

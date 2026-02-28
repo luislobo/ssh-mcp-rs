@@ -52,6 +52,8 @@ async fn test_sftp_file_put_with_key_auth() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)
@@ -166,6 +168,8 @@ async fn test_sftp_file_get_with_key_auth() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)
@@ -282,6 +286,8 @@ async fn test_sftp_directory_put_with_key_auth() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)
@@ -406,6 +412,8 @@ async fn test_sftp_directory_get_with_key_auth() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)
@@ -546,6 +554,8 @@ async fn test_sftp_overwrite_false() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)
