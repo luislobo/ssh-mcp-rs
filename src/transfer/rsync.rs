@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::process::Command;
 
 use crate::error::{Result, SshMcpError};
-use crate::ssh::{SshConnectionManager, escape_for_shell};
+use crate::ssh::{HostKeyVerificationMode, SshConnectionManager, escape_for_shell};
 
 use super::process;
 use super::skeleton;
@@ -21,6 +21,8 @@ pub struct RsyncEndpoint {
     pub port: u16,
     pub user: String,
     pub key_path: Option<PathBuf>,
+    pub host_key_verification: HostKeyVerificationMode,
+    pub known_hosts_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -105,16 +107,37 @@ fn null_known_hosts_path() -> &'static str {
 }
 
 fn build_ssh_options(endpoint: &RsyncEndpoint) -> String {
-    let mut opts = vec![
-        "-o".to_string(),
-        "BatchMode=yes".to_string(),
-        "-o".to_string(),
-        "StrictHostKeyChecking=no".to_string(),
-        "-o".to_string(),
-        format!("UserKnownHostsFile={}", null_known_hosts_path()),
-        "-o".to_string(),
-        "LogLevel=ERROR".to_string(),
-    ];
+    let mut opts = vec!["-o".to_string(), "BatchMode=yes".to_string()];
+
+    match endpoint.host_key_verification {
+        HostKeyVerificationMode::Strict => {
+            opts.push("-o".to_string());
+            opts.push("StrictHostKeyChecking=yes".to_string());
+            if let Some(path) = endpoint.known_hosts_path.as_ref() {
+                let escaped = escape_for_shell(&path.display().to_string());
+                opts.push("-o".to_string());
+                opts.push(format!("UserKnownHostsFile='{}'", escaped));
+            }
+        }
+        HostKeyVerificationMode::AcceptNew => {
+            opts.push("-o".to_string());
+            opts.push("StrictHostKeyChecking=accept-new".to_string());
+            if let Some(path) = endpoint.known_hosts_path.as_ref() {
+                let escaped = escape_for_shell(&path.display().to_string());
+                opts.push("-o".to_string());
+                opts.push(format!("UserKnownHostsFile='{}'", escaped));
+            }
+        }
+        HostKeyVerificationMode::Off => {
+            opts.push("-o".to_string());
+            opts.push("StrictHostKeyChecking=no".to_string());
+            opts.push("-o".to_string());
+            opts.push(format!("UserKnownHostsFile={}", null_known_hosts_path()));
+        }
+    }
+
+    opts.push("-o".to_string());
+    opts.push("LogLevel=ERROR".to_string());
 
     if endpoint.port != 22 {
         opts.push("-p".to_string());
@@ -468,6 +491,8 @@ Total bytes received: 172"#;
             port: 22,
             user: "alice".to_string(),
             key_path: None,
+            host_key_verification: HostKeyVerificationMode::Strict,
+            known_hosts_path: None,
         };
         let spec = rsync_remote_spec(&endpoint, "/path/to/file.txt");
         assert_eq!(spec, "alice@example.com:/path/to/file.txt");
@@ -486,6 +511,8 @@ Total bytes received: 172"#;
             port: 2222,
             user: "alice".to_string(),
             key_path: Some(key_path.clone()),
+            host_key_verification: HostKeyVerificationMode::Off,
+            known_hosts_path: None,
         };
         let opts = build_ssh_options(&endpoint);
         assert!(opts.contains("-p 2222"));
@@ -496,5 +523,22 @@ Total bytes received: 172"#;
 
         let null_hosts = if cfg!(windows) { "NUL" } else { "/dev/null" };
         assert!(opts.contains(&format!("UserKnownHostsFile={null_hosts}")));
+    }
+
+    #[test]
+    fn test_build_ssh_options_strict_with_custom_known_hosts() {
+        let endpoint = RsyncEndpoint {
+            host: "example.com".to_string(),
+            port: 22,
+            user: "alice".to_string(),
+            key_path: None,
+            host_key_verification: HostKeyVerificationMode::Strict,
+            known_hosts_path: Some(PathBuf::from("/tmp/known_hosts")),
+        };
+
+        let opts = build_ssh_options(&endpoint);
+        assert!(opts.contains("StrictHostKeyChecking=yes"));
+        assert!(opts.contains("UserKnownHostsFile='/tmp/known_hosts'"));
+        assert!(!opts.contains("StrictHostKeyChecking=no"));
     }
 }

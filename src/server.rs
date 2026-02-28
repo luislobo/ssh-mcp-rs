@@ -2194,6 +2194,8 @@ impl SshMcpServer {
                         port: self.config.port,
                         user: self.config.user.clone(),
                         key_path,
+                        host_key_verification: self.config.host_key_verification,
+                        known_hosts_path: self.config.known_hosts_path.clone(),
                     },
                 },
             )
@@ -2336,6 +2338,8 @@ impl ServerHandler for SshMcpServer {
                                 port: self.config.port,
                                 user: self.config.user.clone(),
                                 key_path,
+                                host_key_verification: self.config.host_key_verification,
+                                known_hosts_path: self.config.known_hosts_path.clone(),
                             },
                         },
                     )

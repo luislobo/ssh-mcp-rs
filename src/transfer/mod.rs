@@ -31,7 +31,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use crate::error::{Result, SshMcpError};
-use crate::ssh::SshConnectionManager;
+use crate::ssh::{HostKeyVerificationMode, SshConnectionManager};
 
 fn io_to_transport_attempt(err: std::io::Error) -> TransportAttemptError {
     TransportAttemptError::Other(SshMcpError::Io(err))
@@ -84,6 +84,8 @@ pub struct TransferSshOptions {
     pub port: u16,
     pub user: String,
     pub key_path: Option<PathBuf>,
+    pub host_key_verification: HostKeyVerificationMode,
+    pub known_hosts_path: Option<PathBuf>,
 }
 
 impl TransferEngine {
@@ -449,6 +451,8 @@ impl TransferEngine {
             port: ctx.ssh.port,
             user: ctx.ssh.user.clone(),
             key_path: key_path.to_path_buf(),
+            host_key_verification: ctx.ssh.host_key_verification,
+            known_hosts_path: ctx.ssh.known_hosts_path.clone(),
         };
 
         let overwrite = response.params.overwrite;
@@ -526,6 +530,8 @@ impl TransferEngine {
             port: ctx.ssh.port,
             user: ctx.ssh.user.clone(),
             key_path: ctx.key_path.map(|p| p.to_path_buf()),
+            host_key_verification: ctx.ssh.host_key_verification,
+            known_hosts_path: ctx.ssh.known_hosts_path.clone(),
         };
 
         let overwrite = response.params.overwrite;
