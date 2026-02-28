@@ -64,6 +64,8 @@ async fn test_fallback_from_rsync_to_sftp() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)
@@ -196,6 +198,8 @@ async fn test_fallback_from_rsync_to_scp() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)
@@ -330,6 +334,8 @@ async fn test_fallback_from_sftp_to_scp() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)
@@ -454,6 +460,8 @@ async fn test_fallback_all_the_way_to_execraw() {
         disable_sudo: true,
         keepalive_interval: 30,
         keepalive_max: 3,
+        host_key_verification: ssh_mcp::HostKeyVerificationMode::Off,
+        known_hosts_path: None,
     };
 
     let server = SshMcpServer::new(config)

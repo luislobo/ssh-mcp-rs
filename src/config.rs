@@ -1,9 +1,10 @@
 //! Configuration and CLI argument parsing for SSH MCP Server
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
 
 use crate::error::{Result, SshMcpError};
+use crate::ssh::HostKeyVerificationMode;
 
 /// Default timeout for command execution in milliseconds
 pub const DEFAULT_TIMEOUT_MS: u64 = 60_000; // 60 seconds
@@ -13,6 +14,24 @@ pub const DEFAULT_MAX_CHARS: Option<usize> = Some(1000);
 
 /// Connection timeout in seconds
 pub const CONNECTION_TIMEOUT_SECS: u64 = 30;
+
+/// CLI host key verification mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum HostKeyVerificationArg {
+    Strict,
+    AcceptNew,
+    Off,
+}
+
+impl From<HostKeyVerificationArg> for HostKeyVerificationMode {
+    fn from(value: HostKeyVerificationArg) -> Self {
+        match value {
+            HostKeyVerificationArg::Strict => HostKeyVerificationMode::Strict,
+            HostKeyVerificationArg::AcceptNew => HostKeyVerificationMode::AcceptNew,
+            HostKeyVerificationArg::Off => HostKeyVerificationMode::Off,
+        }
+    }
+}
 
 /// SSH MCP Server CLI Arguments
 #[derive(Parser, Debug, Clone)]
@@ -95,6 +114,20 @@ pub struct Args {
     /// Total idle timeout = keepalive_interval * keepalive_max
     #[arg(long, default_value = "3", env = "SSH_MCP_KEEPALIVE_MAX")]
     pub keepalive_max: u64,
+
+    /// Host key verification policy for SSH server identity checks:
+    /// strict (default), accept-new, or off (unsafe).
+    #[arg(
+        long = "host-key-verification",
+        default_value = "strict",
+        env = "SSH_MCP_HOST_KEY_VERIFICATION",
+        value_enum
+    )]
+    pub host_key_verification: HostKeyVerificationArg,
+
+    /// Custom known_hosts file path (default: ~/.ssh/known_hosts)
+    #[arg(long = "known-hosts-path", env = "SSH_MCP_KNOWN_HOSTS_PATH")]
+    pub known_hosts_path: Option<PathBuf>,
 }
 
 /// Parsed and validated configuration
@@ -138,6 +171,12 @@ pub struct Config {
 
     /// Maximum keepalive failures before disconnecting
     pub keepalive_max: u64,
+
+    /// Host key verification mode
+    pub host_key_verification: HostKeyVerificationMode,
+
+    /// Optional known_hosts file path (default: ~/.ssh/known_hosts)
+    pub known_hosts_path: Option<PathBuf>,
 }
 
 impl Config {
@@ -162,6 +201,8 @@ impl Config {
             disable_sudo: args.disable_sudo,
             keepalive_interval: args.keepalive_interval,
             keepalive_max: args.keepalive_max,
+            host_key_verification: args.host_key_verification.into(),
+            known_hosts_path: args.known_hosts_path,
         })
     }
 }
@@ -269,6 +310,7 @@ fn sanitize_password(password: Option<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
 
     #[test]
     fn test_parse_max_chars_none_string() {
@@ -352,5 +394,40 @@ mod tests {
     #[test]
     fn test_parse_max_output_tokens_not_provided() {
         assert_eq!(parse_max_output_tokens(None), DEFAULT_MAX_OUTPUT_TOKENS);
+    }
+
+    #[test]
+    fn test_host_key_verification_default_is_strict() {
+        let args = Args::parse_from([
+            "ssh-mcp",
+            "--host",
+            "example.com",
+            "--user",
+            "alice",
+            "--password",
+            "secret",
+        ]);
+
+        assert_eq!(args.host_key_verification, HostKeyVerificationArg::Strict);
+    }
+
+    #[test]
+    fn test_host_key_verification_accept_new() {
+        let args = Args::parse_from([
+            "ssh-mcp",
+            "--host",
+            "example.com",
+            "--user",
+            "alice",
+            "--password",
+            "secret",
+            "--host-key-verification",
+            "accept-new",
+        ]);
+
+        assert_eq!(
+            args.host_key_verification,
+            HostKeyVerificationArg::AcceptNew
+        );
     }
 }

@@ -2,11 +2,25 @@
 //!
 //! Configuration for SSH connection parameters including authentication.
 
+use std::path::PathBuf;
+
 /// Seconds to send SIGKILL after SIGTERM when using timeout
 pub const TIMEOUT_KILL_AFTER_SECS: u64 = 2;
 
 /// Timeout for timeout command availability detection (ms)
 pub const TIMEOUT_DETECTION_TIMEOUT_MS: u64 = 5000;
+
+/// Host key verification mode for SSH server identity checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HostKeyVerificationMode {
+    /// Require the host key to already exist in known_hosts and match exactly.
+    #[default]
+    Strict,
+    /// Trust-on-first-use: learn missing keys, but fail if a known key changes.
+    AcceptNew,
+    /// Disable host key verification (unsafe, for controlled environments only).
+    Off,
+}
 
 /// SSH connection configuration
 #[derive(Debug, Clone)]
@@ -43,6 +57,12 @@ pub struct SshConfig {
     /// Maximum output tokens for command execution (default: 12_000)
     /// Prevents OOM and context overflow for large outputs
     pub max_output_tokens: Option<usize>,
+
+    /// Host key verification mode (default: strict)
+    pub host_key_verification: HostKeyVerificationMode,
+
+    /// Optional known_hosts file path. When None, uses ~/.ssh/known_hosts.
+    pub known_hosts_path: Option<PathBuf>,
 }
 
 impl SshConfig {
@@ -59,6 +79,8 @@ impl SshConfig {
             keepalive_interval: 30,
             keepalive_max: 3,
             max_output_tokens: Some(12_000),
+            host_key_verification: HostKeyVerificationMode::Strict,
+            known_hosts_path: None,
         }
     }
 
@@ -114,6 +136,18 @@ impl SshConfig {
         self.max_output_tokens = tokens;
         self
     }
+
+    /// Set host key verification mode (default: strict)
+    pub fn with_host_key_verification(mut self, mode: HostKeyVerificationMode) -> Self {
+        self.host_key_verification = mode;
+        self
+    }
+
+    /// Set custom known_hosts path (default: ~/.ssh/known_hosts)
+    pub fn with_known_hosts_path(mut self, path: Option<PathBuf>) -> Self {
+        self.known_hosts_path = path;
+        self
+    }
 }
 
 #[cfg(test)]
@@ -132,5 +166,10 @@ mod tests {
         assert_eq!(config.username, "admin");
         assert_eq!(config.password, Some("secret".to_string()));
         assert!(config.private_key.is_none());
+        assert_eq!(
+            config.host_key_verification,
+            HostKeyVerificationMode::Strict
+        );
+        assert!(config.known_hosts_path.is_none());
     }
 }

@@ -84,6 +84,8 @@ The server is configured via CLI arguments or environment variables.
 | `--timeout` | `SSH_MCP_TIMEOUT` | Command timeout in ms (default: 60000) |
 | `--maxChars` | `SSH_MCP_MAX_CHARS` | Output limit (default: 1000, "none" to disable) |
 | `--disable-sudo` | `SSH_MCP_DISABLE_SUDO` | Disable the `sudo-exec` tool |
+| `--host-key-verification` | `SSH_MCP_HOST_KEY_VERIFICATION` | Host key policy: `strict` (default), `accept-new`, `off` |
+| `--known-hosts-path` | `SSH_MCP_KNOWN_HOSTS_PATH` | Custom known_hosts path (default: `~/.ssh/known_hosts`) |
 | `--log-level` | `SSH_MCP_LOG_LEVEL` | Log level: trace, debug, info, warn, error (default: info) |
 | `--log-file` | `SSH_MCP_LOG_FILE` | Log file path (base name; daily/hourly adds date suffix) |
 | `--log-format` | `SSH_MCP_LOG_FORMAT` | Log file format: text, json (default: text) |

@@ -164,7 +164,16 @@ impl SshConnectionManager {
         let addr = format!("{}:{}", self.config.host, self.config.port);
         let connect_result = timeout(
             connection_timeout,
-            client::connect(ssh_config, addr.as_str(), SshHandler::new()),
+            client::connect(
+                ssh_config,
+                addr.as_str(),
+                SshHandler::new(
+                    self.config.host.clone(),
+                    self.config.port,
+                    self.config.host_key_verification,
+                    self.config.known_hosts_path.clone(),
+                ),
+            ),
         )
         .await;
 
