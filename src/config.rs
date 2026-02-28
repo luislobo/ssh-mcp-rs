@@ -311,6 +311,7 @@ fn sanitize_password(password: Option<String>) -> Option<String> {
 mod tests {
     use super::*;
     use clap::Parser;
+    use clap::CommandFactory;
 
     #[test]
     fn test_parse_max_chars_none_string() {
@@ -429,5 +430,12 @@ mod tests {
             args.host_key_verification,
             HostKeyVerificationArg::AcceptNew
         );
+    }
+
+    #[test]
+    fn test_clap_version_matches_package_version() {
+        let command = Args::command();
+        let version = command.get_version().expect("version should be defined");
+        assert_eq!(version, env!("CARGO_PKG_VERSION"));
     }
 }
