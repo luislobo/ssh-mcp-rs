@@ -159,6 +159,33 @@ fn rsync_remote_spec(endpoint: &RsyncEndpoint, remote_path: &str) -> String {
     format!("{}@{}:{}", endpoint.user, endpoint.host, remote_path)
 }
 
+fn build_rsync_option_args(options: &RsyncOptions) -> Vec<String> {
+    let mut args = vec!["--archive".to_string(), "--stats".to_string()];
+
+    if options.checksum {
+        args.push("--checksum".to_string());
+    }
+    if options.inplace {
+        args.push("--inplace".to_string());
+    }
+    if options.partial {
+        args.push("--partial".to_string());
+    }
+    if options.compress {
+        args.push("--compress".to_string());
+    }
+    if options.delete {
+        args.push("--delete".to_string());
+    }
+    if let Some(bwlimit) = options.bwlimit
+        && bwlimit > 0
+    {
+        args.push(format!("--bwlimit={bwlimit}"));
+    }
+
+    args
+}
+
 async fn run_rsync(
     endpoint: &RsyncEndpoint,
     rsync_options: &RsyncOptions,
@@ -169,18 +196,8 @@ async fn run_rsync(
     let ssh_opts = build_ssh_options(endpoint);
     let mut cmd = Command::new("rsync");
 
-    cmd.arg("--archive")
-        .arg("--checksum")
-        .arg("--inplace")
-        .arg("--partial")
-        .arg("--stats");
-
-    if rsync_options.compress {
-        cmd.arg("--compress");
-    }
-
-    if rsync_options.delete {
-        cmd.arg("--delete");
+    for arg in build_rsync_option_args(rsync_options) {
+        cmd.arg(arg);
     }
 
     cmd.arg("-e")
@@ -540,5 +557,40 @@ Total bytes received: 172"#;
         assert!(opts.contains("StrictHostKeyChecking=yes"));
         assert!(opts.contains("UserKnownHostsFile='/tmp/known_hosts'"));
         assert!(!opts.contains("StrictHostKeyChecking=no"));
+    }
+
+    #[test]
+    fn test_build_rsync_option_args_default() {
+        let args = build_rsync_option_args(&RsyncOptions::default());
+        assert!(args.contains(&"--archive".to_string()));
+        assert!(args.contains(&"--stats".to_string()));
+        assert!(args.contains(&"--checksum".to_string()));
+        assert!(args.contains(&"--inplace".to_string()));
+        assert!(args.contains(&"--partial".to_string()));
+        assert!(!args.contains(&"--compress".to_string()));
+        assert!(!args.contains(&"--delete".to_string()));
+        assert!(!args.iter().any(|arg| arg.starts_with("--bwlimit=")));
+    }
+
+    #[test]
+    fn test_build_rsync_option_args_custom() {
+        let options = RsyncOptions {
+            checksum: false,
+            compress: true,
+            delete: true,
+            inplace: false,
+            partial: false,
+            bwlimit: Some(1024),
+        };
+
+        let args = build_rsync_option_args(&options);
+        assert!(args.contains(&"--archive".to_string()));
+        assert!(args.contains(&"--stats".to_string()));
+        assert!(!args.contains(&"--checksum".to_string()));
+        assert!(!args.contains(&"--inplace".to_string()));
+        assert!(!args.contains(&"--partial".to_string()));
+        assert!(args.contains(&"--compress".to_string()));
+        assert!(args.contains(&"--delete".to_string()));
+        assert!(args.contains(&"--bwlimit=1024".to_string()));
     }
 }
