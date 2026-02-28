@@ -220,15 +220,118 @@ impl SshConnectionManager {
 
     /// Authenticate with the SSH server
     async fn authenticate(&self, session: &mut Handle<SshHandler>) -> Result<()> {
-        // Try password authentication first
+        let mut attempted_methods: Vec<&str> = Vec::new();
+        let mut failures: Vec<String> = Vec::new();
+
+        // Prefer key auth first, then fall back to password.
+        if let Some(ref key_content) = self.config.private_key {
+            debug!(
+                "Attempting key authentication for user '{}'",
+                self.config.username
+            );
+            attempted_methods.push("publickey");
+            match self.authenticate_publickey(session, key_content).await {
+                Ok(true) => {
+                    info!("Key authentication successful");
+                    return Ok(());
+                }
+                Ok(false) => {
+                    warn!("Key authentication rejected");
+                    failures.push("publickey rejected".to_string());
+                }
+                Err(err) => {
+                    warn!(error = ?err, "Key authentication failed");
+                    failures.push(format!("publickey failed: {err}"));
+                }
+            }
+        }
+
         if let Some(ref password) = self.config.password {
             debug!(
                 "Attempting password authentication for user '{}'",
                 self.config.username
             );
+            attempted_methods.push("password");
+            match self.authenticate_password(session, password).await {
+                Ok(true) => {
+                    info!("Password authentication successful");
+                    return Ok(());
+                }
+                Ok(false) => {
+                    warn!("Password authentication rejected");
+                    failures.push("password rejected".to_string());
+                }
+                Err(err) => {
+                    warn!(error = ?err, "Password authentication failed");
+                    failures.push(format!("password failed: {err}"));
+                }
+            }
+        }
+
+        if attempted_methods.is_empty() {
+            return Err(SshMcpError::auth(
+                "No authentication method available (require password or private_key)",
+            ));
+        }
+
+        Err(SshMcpError::auth(format!(
+            "Authentication failed after trying {}: {}",
+            attempted_methods.join(" -> "),
+            failures.join("; ")
+        )))
+    }
+
+    async fn authenticate_password(
+        &self,
+        session: &mut Handle<SshHandler>,
+        password: &str,
+    ) -> Result<bool> {
+        let auth_result = timeout(
+            Duration::from_secs(AUTH_TIMEOUT_SECS),
+            session.authenticate_password(&self.config.username, password),
+        )
+        .await
+        .map_err(|_| {
+            SshMcpError::auth(format!(
+                "Authentication timed out after {}s",
+                AUTH_TIMEOUT_SECS
+            ))
+        })?
+        .map_err(|e| SshMcpError::auth(e.to_string()))?;
+
+        Ok(auth_result.success())
+    }
+
+    async fn authenticate_publickey(
+        &self,
+        session: &mut Handle<SshHandler>,
+        key_content: &str,
+    ) -> Result<bool> {
+        // Parse the private key using russh::keys
+        let key = Arc::new(
+            russh::keys::PrivateKey::from_openssh(key_content.as_bytes())
+                .map_err(|e| SshMcpError::SshKey(format!("Failed to parse private key: {e}")))?,
+        );
+
+        // For RSA, try modern rsa-sha2-256/512 first, then legacy ssh-rsa (SHA-1) as fallback.
+        // For non-RSA keys, the hash algorithm is ignored by russh.
+        let hash_attempts: &[Option<HashAlg>] = if key.algorithm().is_rsa() {
+            &[Some(HashAlg::Sha256), Some(HashAlg::Sha512), None]
+        } else {
+            &[None]
+        };
+
+        for hash_alg in hash_attempts {
+            debug!(
+                alg = %key.algorithm(),
+                ?hash_alg,
+                "Attempting publickey authentication"
+            );
+
+            let key_with_alg = PrivateKeyWithHashAlg::new(Arc::clone(&key), *hash_alg);
             let auth_result = timeout(
                 Duration::from_secs(AUTH_TIMEOUT_SECS),
-                session.authenticate_password(&self.config.username, password),
+                session.authenticate_publickey(&self.config.username, key_with_alg),
             )
             .await
             .map_err(|_| {
@@ -240,69 +343,11 @@ impl SshConnectionManager {
             .map_err(|e| SshMcpError::auth(e.to_string()))?;
 
             if auth_result.success() {
-                info!("Password authentication successful");
-                return Ok(());
-            } else {
-                return Err(SshMcpError::auth("Password authentication rejected"));
+                return Ok(true);
             }
         }
 
-        // Try key authentication
-        if let Some(ref key_content) = self.config.private_key {
-            debug!(
-                "Attempting key authentication for user '{}'",
-                self.config.username
-            );
-
-            // Parse the private key using russh::keys
-            let key = Arc::new(
-                russh::keys::PrivateKey::from_openssh(key_content.as_bytes()).map_err(|e| {
-                    SshMcpError::SshKey(format!("Failed to parse private key: {}", e))
-                })?,
-            );
-
-            // For RSA, try modern rsa-sha2-256/512 first, then legacy ssh-rsa (SHA-1) as fallback.
-            // For non-RSA keys, the hash algorithm is ignored by russh.
-            let hash_attempts: &[Option<HashAlg>] = if key.algorithm().is_rsa() {
-                &[Some(HashAlg::Sha256), Some(HashAlg::Sha512), None]
-            } else {
-                &[None]
-            };
-
-            for hash_alg in hash_attempts {
-                debug!(
-                    alg = %key.algorithm(),
-                    ?hash_alg,
-                    "Attempting publickey authentication"
-                );
-
-                let key_with_alg = PrivateKeyWithHashAlg::new(Arc::clone(&key), *hash_alg);
-
-                let auth_result = timeout(
-                    Duration::from_secs(AUTH_TIMEOUT_SECS),
-                    session.authenticate_publickey(&self.config.username, key_with_alg),
-                )
-                .await
-                .map_err(|_| {
-                    SshMcpError::auth(format!(
-                        "Authentication timed out after {}s",
-                        AUTH_TIMEOUT_SECS
-                    ))
-                })?
-                .map_err(|e| SshMcpError::auth(e.to_string()))?;
-
-                if auth_result.success() {
-                    info!("Key authentication successful");
-                    return Ok(());
-                }
-            }
-
-            return Err(SshMcpError::auth("Key authentication rejected"));
-        }
-
-        Err(SshMcpError::auth(
-            "No authentication method available (require password or private_key)",
-        ))
+        Ok(false)
     }
 
     /// Check if the connection is active
