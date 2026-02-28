@@ -561,3 +561,69 @@ async fn test_switch_auth_methods_between_transfers() {
     let _ = std::fs::remove_dir_all(&local_base1);
     let _ = std::fs::remove_dir_all(&local_base2);
 }
+
+/// Test that when both methods fail, the error reports deterministic attempt order.
+#[tokio::test]
+async fn test_auth_error_reports_key_then_password_attempt_order() {
+    init_test_env().expect("Failed to initialize test environment");
+
+    let _ = tracing_subscriber::fmt()
+        .with_test_writer()
+        .with_env_filter("ssh_mcp=debug,info")
+        .try_init();
+
+    // Invalid key content forces publickey failure path quickly.
+    let key_dir = tempfile::TempDir::new().expect("tempdir");
+    let invalid_key_path = key_dir.path().join("invalid_key");
+    std::fs::write(&invalid_key_path, "invalid key content").expect("write invalid key");
+
+    // Start SSH container with valid user `test` and password `secret`.
+    // We intentionally provide wrong password so both methods fail.
+    let container = GenericImage::new("ssh-mcp-debian-sshd", "latest")
+        .with_exposed_port(2222u16.into())
+        .start()
+        .await
+        .expect("Failed to start SSH container");
+
+    let host = container
+        .get_host()
+        .await
+        .expect("Failed to get container host");
+    let port = container
+        .get_host_port_ipv4(2222)
+        .await
+        .expect("Failed to get mapped SSH port");
+    tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+
+    let config = Config {
+        host: host.to_string(),
+        port,
+        user: "test".to_string(),
+        password: Some("wrong-password".to_string()),
+        key: Some(invalid_key_path),
+        su_password: None,
+        sudo_password: None,
+        timeout_ms: 30000,
+        max_chars: Some(1000),
+        max_output_tokens: Some(12000),
+        disable_sudo: true,
+        keepalive_interval: 30,
+        keepalive_max: 3,
+    };
+
+    let server = SshMcpServer::new(config)
+        .await
+        .expect("server creation should not require immediate auth");
+
+    let err = server
+        .connection()
+        .ensure_connected()
+        .await
+        .expect_err("connection should fail when both auth methods fail")
+        .to_string();
+
+    assert!(
+        err.contains("publickey -> password"),
+        "expected auth attempt order in error, got: {err}"
+    );
+}
