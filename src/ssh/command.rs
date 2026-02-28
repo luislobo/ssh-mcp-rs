@@ -8,6 +8,7 @@
 //! process monitoring uses portable mechanisms that work across distributions.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use russh::ChannelMsg;
@@ -25,6 +26,7 @@ use crate::platform::O_NOFOLLOW_FLAG;
 
 const RAW_STREAM_BYTES_PER_TOKEN: usize = 4;
 const RAW_STREAM_STDERR_HARD_MAX_BYTES: usize = 1024 * 1024;
+static SU_COMMAND_MARKER_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Output from a command execution
 #[derive(Debug, Clone, Default)]
@@ -183,6 +185,29 @@ fn append_bounded_lossy_stderr(stderr: &mut String, chunk: &[u8], max_len: usize
     true
 }
 
+fn next_su_command_marker() -> String {
+    let id = SU_COMMAND_MARKER_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("__SSH_MCP_SU_DONE_{id}__:")
+}
+
+fn wrap_su_command_with_marker(command: &str, marker: &str) -> String {
+    format!("{{ {command}; __ssh_mcp_ec=$?; printf '{marker}%s\\n' \"$__ssh_mcp_ec\"; }}")
+}
+
+fn parse_su_marker(buffer: &str, marker: &str) -> Option<(usize, u32)> {
+    let marker_pos = buffer.find(marker)?;
+    let after_marker = &buffer[marker_pos + marker.len()..];
+    let digit_count = after_marker
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .count();
+    if digit_count == 0 {
+        return None;
+    }
+    let exit_code = after_marker[..digit_count].parse::<u32>().ok()?;
+    Some((marker_pos, exit_code))
+}
+
 /// Errors that can occur before exec is successfully sent.
 /// These errors are retryable since the command has not started executing yet.
 enum PreExecError {
@@ -267,6 +292,8 @@ impl SshConnectionManager {
         } else {
             command.to_string()
         };
+        let su_marker = next_su_command_marker();
+        let wrapped_su_cmd = wrap_su_command_with_marker(&wrapped_cmd, &su_marker);
 
         debug!(
             "Executing elevated command: cmd_len={}, wrapped_len={}, timeout_wrapped={}",
@@ -296,13 +323,13 @@ impl SshConnectionManager {
 
         // Try to send the command
         match self
-            .try_send_to_su_channel(&mut channel, &wrapped_cmd)
+            .try_send_to_su_channel(&mut channel, &wrapped_su_cmd)
             .await
         {
             Ok(()) => {
                 // Command sent successfully - collect output
                 let result = self
-                    .collect_su_output(&mut channel, timeout_duration, use_wrapper)
+                    .collect_su_output(&mut channel, timeout_duration, use_wrapper, &su_marker)
                     .await;
 
                 // Put the channel back (even if collection failed)
@@ -346,7 +373,7 @@ impl SshConnectionManager {
 
                 // Try to send again - if this fails, no more retries
                 if let Err(SuSendError::SendFailed(e2)) = self
-                    .try_send_to_su_channel(&mut channel, &wrapped_cmd)
+                    .try_send_to_su_channel(&mut channel, &wrapped_su_cmd)
                     .await
                 {
                     // Second failure - drop channel, reset state, return error
@@ -360,7 +387,7 @@ impl SshConnectionManager {
 
                 // Second attempt succeeded - collect output
                 let result = self
-                    .collect_su_output(&mut channel, timeout_duration, use_wrapper)
+                    .collect_su_output(&mut channel, timeout_duration, use_wrapper, &su_marker)
                     .await;
 
                 // Put the channel back
@@ -427,6 +454,7 @@ impl SshConnectionManager {
         channel: &mut russh::Channel<russh::client::Msg>,
         timeout_duration: Duration,
         use_wrapper: bool,
+        marker: &str,
     ) -> Result<CommandOutput> {
         let mut buffer = String::new();
         // When using wrapper, timeout is handled remotely - no local deadline needed
@@ -453,14 +481,14 @@ impl SshConnectionManager {
                             let text = String::from_utf8_lossy(&data);
                             buffer.push_str(&text);
 
-                            // Check for root prompt - indicates command complete
-                            // Match # which indicates root prompt (may be followed by spaces, escape codes, etc)
-                            if buffer.contains('#') {
-                                // Extract output: remove the command echo and final prompt
-                                let lines: Vec<&str> = buffer.lines().collect();
-                                // First line is often the echoed command; last line is the prompt
-                                let output = if lines.len() > 2 {
-                                    lines[1..lines.len() - 1].join("\n")
+                            if let Some((marker_pos, exit_code)) = parse_su_marker(&buffer, marker)
+                            {
+                                // Keep behavior compatible with previous implementation:
+                                // first line is usually the echoed command wrapper.
+                                let before_marker = &buffer[..marker_pos];
+                                let lines: Vec<&str> = before_marker.lines().collect();
+                                let output = if lines.len() > 1 {
+                                    lines[1..].join("\n")
                                 } else {
                                     String::new()
                                 };
@@ -472,7 +500,7 @@ impl SshConnectionManager {
                                         format!("{}\n", output)
                                     },
                                     stderr: String::new(),
-                                    exit_code: Some(0), // Assume success in PTY mode
+                                    exit_code: Some(exit_code),
                                     ..Default::default()
                                 });
                             }
@@ -1571,6 +1599,34 @@ mod tests {
         let unescaped_once = inner.replace("'\"'\"'", "'");
         assert_eq!(unescaped_once, timeout_wrapped);
         assert!(cmd.contains("hello"));
+    }
+
+    #[test]
+    fn test_wrap_su_command_with_marker() {
+        let marker = "__SSH_MCP_SU_DONE_1__:";
+        let wrapped = wrap_su_command_with_marker("echo hello", marker);
+        assert!(wrapped.contains("echo hello"));
+        assert!(wrapped.contains("__ssh_mcp_ec=$?"));
+        assert!(wrapped.contains("printf '__SSH_MCP_SU_DONE_1__:%s\\n'"));
+    }
+
+    #[test]
+    fn test_parse_su_marker_success() {
+        let marker = "__SSH_MCP_SU_DONE_123__:";
+        let buffer = "echo hello\r\nhello\r\n__SSH_MCP_SU_DONE_123__:42\r\nroot@host# ";
+        let parsed = parse_su_marker(buffer, marker);
+        let (pos, code) = parsed.expect("marker should parse");
+        assert_eq!(code, 42);
+        assert_eq!(&buffer[pos..pos + marker.len()], marker);
+    }
+
+    #[test]
+    fn test_parse_su_marker_requires_digits() {
+        let marker = "__SSH_MCP_SU_DONE_123__:";
+        assert_eq!(
+            parse_su_marker("__SSH_MCP_SU_DONE_123__:\r\n", marker),
+            None
+        );
     }
 
     #[test]
