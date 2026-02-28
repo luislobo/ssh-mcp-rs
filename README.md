@@ -460,7 +460,7 @@ When using `--log-rotation=daily`, log files are suffixed with the date: `<log_f
 When `--log-file` is specified with `--log-format=json`, logs are written in structured JSON format:
 
 ```json
-{"timestamp":"2024-01-24T10:15:23.456789Z","level":"INFO","message":"SSH MCP Server v1.4.0 starting...","target":"ssh_mcp"}
+{"timestamp":"2024-01-24T10:15:23.456789Z","level":"INFO","message":"SSH MCP Server v2.0.3 starting...","target":"ssh_mcp"}
 {"timestamp":"2024-01-24T10:15:23.458Z","level":"INFO","message":"Connecting to admin@prod-server:22","target":"ssh_mcp"}
 {"timestamp":"2024-01-24T10:15:24.123Z","level":"ERROR","message":"Command timeout after 60000ms","target":"ssh_mcp::command"}
 ```
