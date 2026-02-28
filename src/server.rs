@@ -537,12 +537,14 @@ impl SshMcpServer {
         loop {
             interval.tick().await;
 
-            let pruned_jobs = job_registry.prune_expired().await;
+            let (pruned_jobs, cleanup_result) =
+                Self::run_maintenance_once(job_registry.as_ref(), spooler.as_ref(), retention)
+                    .await;
             if pruned_jobs > 0 {
                 info!(pruned_jobs, "pruned expired background jobs from registry");
             }
 
-            match spooler.cleanup_old_logs(retention).await {
+            match cleanup_result {
                 Ok(removed_logs) => {
                     if removed_logs > 0 {
                         info!(removed_logs, "removed expired local spool log files");
@@ -553,6 +555,16 @@ impl SshMcpServer {
                 }
             }
         }
+    }
+
+    async fn run_maintenance_once(
+        job_registry: &JobRegistry,
+        spooler: &LocalLogSpooler,
+        retention: Duration,
+    ) -> (usize, crate::background::Result<usize>) {
+        let pruned_jobs = job_registry.prune_expired().await;
+        let cleanup_result = spooler.cleanup_old_logs(retention).await;
+        (pruned_jobs, cleanup_result)
     }
 
     fn connection_id(&self) -> String {
@@ -2437,9 +2449,12 @@ impl ServerHandler for SshMcpServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::background::job::{JobState, NewRunningJob};
     use crate::background::response::{
         BACKGROUND_JSON_SNIPPET_LIMIT_CHARS, background_json_err, background_json_timeout,
     };
+    use std::sync::Arc;
+    use tokio::sync::Mutex as TokioMutex;
 
     fn extract_text_from_result(result: &CallToolResult) -> String {
         result
@@ -2457,6 +2472,75 @@ mod tests {
     fn test_server_info() {
         // Verify the package version is defined
         assert!(!env!("CARGO_PKG_VERSION").is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_run_maintenance_once_prunes_registry_and_cleans_spool_files() {
+        let retention = Duration::from_millis(1);
+        let job_registry = JobRegistry::new(retention);
+
+        let temp = tempfile::TempDir::new().expect("tempdir");
+        let spooler = LocalLogSpooler::new(temp.path().join("spool"));
+        spooler.ensure_dir().await.expect("ensure spool dir");
+
+        let log_path = spooler.log_path_for("job_maint").expect("log path");
+        let exit_path = temp.path().join("spool").join("job_maint.exit");
+        tokio::fs::write(&log_path, "log").await.expect("write log");
+        tokio::fs::write(&exit_path, "0").await.expect("write exit");
+
+        let job = Arc::new(TokioMutex::new(JobState::new_running(NewRunningJob {
+            job_id: "job_maint".to_string(),
+            pid: 123,
+            log_path: log_path.clone(),
+            command: "echo test".to_string(),
+            connection_id: "test@localhost:22".to_string(),
+        })));
+        {
+            let mut guard = job.lock().await;
+            guard.mark_exit(0);
+            guard.completed_at = guard
+                .completed_at
+                .and_then(|t| t.checked_sub(Duration::from_secs(2)));
+        }
+        job_registry.insert("job_maint".to_string(), job).await;
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let (pruned_jobs, cleanup_result) =
+            SshMcpServer::run_maintenance_once(&job_registry, &spooler, retention).await;
+
+        assert_eq!(pruned_jobs, 1);
+        let removed_logs = cleanup_result.expect("cleanup should succeed");
+        assert_eq!(removed_logs, 2);
+        assert!(job_registry.get("job_maint").await.is_none());
+        assert!(!log_path.exists());
+        assert!(!exit_path.exists());
+    }
+
+    #[tokio::test]
+    async fn test_shutdown_aborts_maintenance_task() {
+        let config = Config {
+            host: "127.0.0.1".to_string(),
+            port: 22,
+            user: "test".to_string(),
+            password: Some("secret".to_string()),
+            key: None,
+            su_password: None,
+            sudo_password: None,
+            timeout_ms: 1000,
+            max_chars: Some(1000),
+            max_output_tokens: Some(12000),
+            disable_sudo: true,
+            keepalive_interval: 30,
+            keepalive_max: 3,
+        };
+
+        let server = SshMcpServer::new(config)
+            .await
+            .expect("server should initialize");
+        assert!(server.maintenance_task.lock().await.is_some());
+
+        server.shutdown().await;
+        assert!(server.maintenance_task.lock().await.is_none());
     }
 
     #[test]
